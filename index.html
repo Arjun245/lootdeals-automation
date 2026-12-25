@@ -185,6 +185,7 @@
           box.value = data.finalPost;
           btn.textContent = "✨ Redo";
         } else {
+          alert(data.error || JSON.stringify(data));
           btn.textContent = "Retry";
         }
       } catch {
