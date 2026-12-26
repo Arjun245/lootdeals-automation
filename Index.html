@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Steal Alerts India</title>
+  <link rel="apple-touch-icon" href="icon.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen pb-16">
+
+  <header class="sticky top-0 z-10 bg-zinc-950/95 backdrop-blur border-b border-zinc-800 px-4 py-3 flex justify-between items-center">
+    <div>
+      <h1 class="text-base font-bold">⚡ Steal Alerts India</h1>
+      <p id="status" class="text-[11px] text-emerald-400">Live • Auto-refreshing every 15s</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="clearAllPending()" class="text-xs bg-zinc-900 border border-zinc-700 text-zinc-300 px-3 py-1.5 rounded-full">
+        Clear All
+      </button>
+      <button onclick="fetchDeals(true)" class="text-xs bg-zinc-800 active:bg-zinc-700 px-3 py-1.5 rounded-full">
+        Refresh
+      </button>
+    </div>
+  </header>
+
+  <!-- Pending / Posted Tabs -->
+  <div class="flex gap-2 px-4 pt-3 max-w-xl mx-auto">
+    <button id="tab-pending" onclick="setTab(false)" class="flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-black">Pending</button>
+    <button id="tab-posted" onclick="setTab(true)" class="flex-1 py-2 text-sm font-semibold rounded-lg bg-zinc-900 text-zinc-400">Posted</button>
+  </div>
+
+  <!-- Store Category Filter -->
+  <div class="flex gap-2 px-4 pt-2.5 max-w-xl mx-auto overflow-x-auto">
+    <button id="cat-all" onclick="setCat('all')" class="px-3 py-1 text-xs font-semibold rounded-full bg-orange-500 text-black whitespace-nowrap">All Stores</button>
+    <button id="cat-quick" onclick="setCat('quick')" class="px-3 py-1 text-xs font-semibold rounded-full bg-zinc-900 text-zinc-400 whitespace-nowrap">Zepto / Blinkit / Swiggy / BB / JioMart</button>
+    <button id="cat-shop" onclick="setCat('shop')" class="px-3 py-1 text-xs font-semibold rounded-full bg-zinc-900 text-zinc-400 whitespace-nowrap">Amazon / FK / Ajio / Myntra</button>
+  </div>
+
+  <main id="deals-list" class="p-4 space-y-4 max-w-xl mx-auto">
+    <p class="text-center text-zinc-500 py-10">Loading live deals...</p>
+  </main>
+
+  <script>
+    const WORKER_URL = "https://bengaluru-deals-api.acchuarjun700.workers.dev"; // <-- Paste your Cloudflare Worker URL here (no trailing slash)
+    const MAX_DEALS = 250;
+    const AUTO_EXPIRE_HOURS = 24;
+
+    let showPosted = false;
+    let activeCat = "all";
+    let allDeals = JSON.parse(localStorage.getItem("cached_deals_v2") || "[]");
+
+    function escapeHtml(str) {
+      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function getPostedIds() {
+      return JSON.parse(localStorage.getItem("posted_deal_ids_v2") || "[]");
+    }
+
+    function savePostedIds(ids) {
+      localStorage.setItem("posted_deal_ids_v2", JSON.stringify([...new Set(ids)].slice(-500)));
+    }
+
+    function togglePosted(id, markAsPosted) {
+      let ids = getPostedIds();
+      ids = markAsPosted ? [...ids, id] : ids.filter(x => x !== id);
+      savePostedIds(ids);
+      renderDeals();
+    }
+
+    function clearAllPending() {
+      const ids = getPostedIds();
+      allDeals.forEach(d => ids.push(d.id));
+      savePostedIds(ids);
+      renderDeals();
+    }
+
+    function setTab(posted) {
+      showPosted = posted;
+      document.getElementById("tab-pending").className = !posted
+        ? "flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-black"
+        : "flex-1 py-2 text-sm font-semibold rounded-lg bg-zinc-900 text-zinc-400";
+      document.getElementById("tab-posted").className = posted
+        ? "flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-black"
+        : "flex-1 py-2 text-sm font-semibold rounded-lg bg-zinc-900 text-zinc-400";
+      renderDeals();
+    }
+
+    function setCat(cat) {
+      activeCat = cat;
+      ["all", "quick", "shop"].forEach(c => {
+        document.getElementById(`cat-${c}`).className = c === cat
+          ? "px-3 py-1 text-xs font-semibold rounded-full bg-orange-500 text-black whitespace-nowrap"
+          : "px-3 py-1 text-xs font-semibold rounded-full bg-zinc-900 text-zinc-400 whitespace-nowrap";
+      });
+      renderDeals();
+    }
+
+    async function fetchDeals(manual = false) {
+      try {
+        if (manual) document.getElementById("status").textContent = "Refreshing...";
+        const res = await fetch(WORKER_URL);
+        const incoming = await res.json();
+
+        if (Array.isArray(incoming)) {
+          const map = new Map();
+          [...incoming, ...allDeals].forEach(d => {
+            if (!map.has(d.id)) map.set(d.id, d);
+          });
+
+          allDeals = Array.from(map.values())
+            .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+            .slice(0, MAX_DEALS);
+
+          localStorage.setItem("cached_deals_v2", JSON.stringify(allDeals));
+        }
+
+        document.getElementById("status").textContent =
+          `Live (${allDeals.length}/${MAX_DEALS}) • ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+        renderDeals();
+      } catch (err) {
+        document.getElementById("status").textContent = "Connection error — retrying...";
+      }
+    }
+
+    function isExpired(timeStr) {
+      return (Date.now() - new Date(timeStr).getTime()) > AUTO_EXPIRE_HOURS * 60 * 60 * 1000;
+    }
+
+    function renderDeals() {
+      const container = document.getElementById("deals-list");
+      const postedIds = getPostedIds();
+
+      const filtered = allDeals.filter(d => {
+        const isPosted = postedIds.includes(d.id);
+        if (showPosted && !isPosted) return false;
+        if (!showPosted && (isPosted || isExpired(d.time))) return false;
+        if (activeCat !== "all" && d.cat !== activeCat) return false;
+        return true;
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `<p class="text-center text-zinc-500 py-10">No ${showPosted ? "posted" : "fresh"} deals in this tab right now.</p>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(deal => `
+        <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+          <div class="flex justify-between items-center text-xs text-zinc-400">
+            <span class="bg-zinc-800 text-orange-400 font-semibold px-2.5 py-0.5 rounded">${escapeHtml(deal.source || "Deal")}</span>
+            <span>${new Date(deal.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+          </div>
+          <textarea id="text-${deal.id}" rows="5"
+            class="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-sm text-zinc-100 focus:outline-none focus:border-zinc-500"
+          >${escapeHtml(deal.text)}</textarea>
+          <div class="flex gap-2">
+            <button id="btn-ai-${deal.id}" onclick="humanizeDeal('${deal.id}')"
+              class="px-4 bg-purple-600 active:scale-95 transition text-white font-semibold py-3 rounded-xl text-xs">
+              ✨ Humanize
+            </button>
+            <button onclick="postToX('${deal.id}')"
+              class="flex-1 bg-sky-500 active:scale-95 transition text-black font-bold py-3 rounded-xl text-sm">
+              Post on 𝕏
+            </button>
+            <button onclick="togglePosted('${deal.id}', ${!showPosted})"
+              class="px-3 bg-zinc-800 text-zinc-400 rounded-xl text-xs">
+              ${showPosted ? "Undo" : "Skip"}
+            </button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function humanizeDeal(id) {
+      const btn = document.getElementById(`btn-ai-${id}`);
+      const box = document.getElementById(`text-${id}`);
+      btn.textContent = "Writing...";
+      btn.disabled = true;
+
+      try {
+        const res = await fetch(`${WORKER_URL}/rewrite`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: box.value })
+        });
+        const data = await res.json();
+        if (data.finalPost) {
+          box.value = data.finalPost;
+          btn.textContent = "✨ Redo";
+        } else {
+          btn.textContent = "Retry";
+        }
+      } catch {
+        btn.textContent = "Error";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function postToX(id) {
+      const text = document.getElementById(`text-${id}`).value;
+      const intent = new URL("https://x.com/intent/tweet");
+      intent.searchParams.set("text", text);
+      window.open(intent.href, "_blank");
+      togglePosted(id, true);
+    }
+
+    renderDeals();
+    fetchDeals();
+    setInterval(fetchDeals, 15000);
+  </script>
+</body>
+</html>
